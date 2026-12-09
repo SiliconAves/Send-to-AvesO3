@@ -1,5 +1,9 @@
 # 🐦 Send to AvesO3
 
+> [!CAUTION]
+> This extension depends on the **AO3 epub download functionality**. This feature is **currently disabled ON AO3's SIDE** due to the ongoing issues they're experiencing after an outage. Please refer to https://bsky.app/profile/status.archiveofourown.org for updates. 
+
+
 > [!NOTE]
 > The extension can now be downloaded through the Firefox extension store at https://addons.mozilla.org/en-US/firefox/addon/send-to-aveso3/
 
