@@ -4,7 +4,7 @@
  * Structure and metadata mirror AO3's native EPUBs (Calibre output):
  *   split_000 preface, split_001 title/summary/notes, one file per chapter,
  *   afterword, flat dc:subject tag list, calibre series meta, toc.ncx.
- * Based on the logic of the community ao3_epub.py script (credit: its author).
+ * Based on the logic of the community ao3_epub.py script (credit: thanks to Daly for the mod that inspired this).
  *
  * Needs DOMParser (background page), TextEncoder, Blob.
  * Compresses with CompressionStream when available, otherwise stores.
