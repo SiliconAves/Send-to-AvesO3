@@ -72,9 +72,13 @@ async function checkConnection() {
 
 function setConnectionState(state) {
   connectionStatus.className = 'connection-status status-' + state;
-  const labels = { connected: 'Connected', offline: 'Offline', checking: 'Checking' };
+  const labels = { connected: 'Connected', offline: 'Offline. Retry?', checking: 'Checking' };
   connectionLabel.textContent = labels[state];
 }
+
+connectionStatus.addEventListener('click', () => {
+  if (connectionStatus.classList.contains('status-offline')) checkConnection();
+});
 
 // ── Fetch directory from device — 
 async function fetchDirectory(path) {
