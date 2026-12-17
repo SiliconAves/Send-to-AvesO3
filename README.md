@@ -1,7 +1,7 @@
 # 🐦 Send to AvesO3
 
-> [!CAUTION]
-> This extension depends on the **AO3 epub download functionality**. This feature is **currently disabled ON AO3's SIDE** due to the ongoing issues they're experiencing after an outage. Please refer to https://bsky.app/profile/status.archiveofourown.org for updates. 
+> [!TIP]
+> The extension has been updated to **automatically convert HTML downloads to EPUB**. It is now **independent** from AO3 offering EPUB downloads.
 
 
 > [!NOTE]
