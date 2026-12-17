@@ -3,12 +3,19 @@ const DEVICE_URL = 'http://crosspoint.local/';
 
 // ── Sent tracking (persists until page reload) ──
 const sentThisSession = new Set();
-const sendingNow = new Set();
+const sendingNow = new Map();
+
+browser.runtime.onMessage.addListener((msg) => {
+  if (msg.type === 'SEND_STATUS' && msg.status === 'converting') {
+    const link = sendingNow.get(msg.epubHref);
+    if (link) link.textContent = '🐦 Converting…';
+  }
+});
 
 // ── Shared upload logic ──
 async function sendToDevice(epubHref, filenameHint, linkElement, destinationPath) {
   if (sendingNow.has(epubHref)) return;
-  sendingNow.add(epubHref);
+  sendingNow.set(epubHref, linkElement);
   linkElement.textContent = '🐦 Sending…';
 
   try {
@@ -23,7 +30,11 @@ async function sendToDevice(epubHref, filenameHint, linkElement, destinationPath
       path: path
     });
 
-    if (!upload.ok) throw new Error(upload.error || 'Background upload failed');
+    if (!upload.ok) {
+      const err = new Error(upload.error || 'Background upload failed');
+      err.folderMissing = upload.folderMissing;
+      throw err;
+    }
 
     if (path !== '/') {
       await addToRecent(path);
@@ -35,7 +46,9 @@ async function sendToDevice(epubHref, filenameHint, linkElement, destinationPath
 
   } catch (err) {
     console.error('[AvesO3]', err);
-    linkElement.textContent = '🐦 Failed — is receive mode on?';
+    linkElement.textContent = err.folderMissing
+      ? '🐦 Folder not found on device'
+      : '🐦 Failed — is receive mode on?';
     setTimeout(() => {
       getDestinationData().then(data => {
         linkElement.textContent = data.folderMode
@@ -539,12 +552,13 @@ function injectButton() {
   const nav = document.querySelector('ul.work.navigation.actions');
   if (!nav) return;
 
-  const epubLink = nav.querySelector('li.download ul a[href*=".epub"]');
-  if (!epubLink) return;
+  const workId = location.pathname.match(/\/works\/(\d+)/)?.[1];
+  if (!workId) return;
 
-  const epubHref = epubLink.href;
-  const filename = epubHref.split('/').pop().split('?')[0];
-  const title    = document.querySelector('h2.title.heading')?.textContent?.trim() ?? 'this fic';
+  const title     = document.querySelector('h2.title.heading')?.textContent?.trim() ?? 'this fic';
+  const safeTitle = title.replace(/[^a-zA-Z0-9 _-]/g, '').replace(/ /g, '_').trim() || 'work';
+  const epubHref  = `${location.origin}/downloads/${workId}/${safeTitle}.epub`;
+  const filename  = safeTitle + '.epub';
 
   const li = document.createElement('li');
   const a  = document.createElement('a');

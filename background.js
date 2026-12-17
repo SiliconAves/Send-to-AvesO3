@@ -1,6 +1,6 @@
 browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'SEND_TO_DEVICE') {
-    handleDeviceUpload(msg).then(sendResponse);
+    handleDeviceUpload(msg, sender).then(sendResponse);
     return true;
   }
   if (msg.type === 'LIST_FOLDERS') {
@@ -119,29 +119,84 @@ async function listFolders(path) {
   }
 }
 
-async function handleDeviceUpload(msg) {
+let epubUnavailable = false;
+
+async function fetchAndConvertHtml(epubHref, sender) {
+  let htmlText;
+  try {
+    const url = new URL(epubHref);
+    url.pathname = url.pathname.replace(/\.epub$/i, '.html');
+    url.searchParams.set('updated_at', Date.now());   // cache-buster
+
+    const htmlRes = await fetch(url.toString(), { cache: 'no-store' });
+    if (!htmlRes.ok) throw new Error(`HTTP ${htmlRes.status}`);
+    htmlText = await htmlRes.text();
+  } catch (err) {
+    return { ok: false, error: 'AO3 Download Failed: ' + err.message };
+  }
+
+  if (sender?.tab?.id != null) {
+    browser.tabs.sendMessage(sender.tab.id, {
+      type: 'SEND_STATUS',
+      epubHref,
+      status: 'converting'
+    }).catch(() => {});
+  }
+  // Yield once so the tab can paint "Converting…" before synchronous parsing.
+  await new Promise(r => setTimeout(r, 0));
+
+  try {
+    const converted = await Ao3Epub.convert(htmlText);
+    return { ok: true, blob: converted.blob, filename: converted.filename };
+  } catch (err) {
+    return { ok: false, error: 'AO3 Conversion Failed: ' + err.message };
+  }
+}
+
+async function handleDeviceUpload(msg, sender) {
   let blob, filename = msg.filename;
 
   // --- PHASE 1: DOWNLOAD FROM AO3 ---
+  if (epubUnavailable) {
+    const converted = await fetchAndConvertHtml(msg.epubHref, sender);
+    if (!converted.ok) return converted;
+    blob = converted.blob;
+    filename = converted.filename;
+  } else {
+    let epubMissing = false;
     try {
-    const url = new URL(msg.epubHref);
-    url.searchParams.set('updated_at', Date.now());   // cache-buster
+      const url = new URL(msg.epubHref);
+      url.searchParams.set('updated_at', Date.now());   // cache-buster
 
-    const ao3Res = await fetch(url.toString(), { cache: 'no-store' });
-    if (!ao3Res.ok) throw new Error(`HTTP ${ao3Res.status}`);
-    
-    const disposition = ao3Res.headers.get('content-disposition');
-    if (disposition) {
-      const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-      if (match) filename = match[1].replace(/['"]/g, '');
+      const ao3Res = await fetch(url.toString(), { cache: 'no-store' });
+      if (ao3Res.status === 404) {
+        epubMissing = true;
+      } else {
+        if (!ao3Res.ok) throw new Error(`HTTP ${ao3Res.status}`);
+
+        const disposition = ao3Res.headers.get('content-disposition');
+        if (disposition) {
+          const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
+          if (match) filename = match[1].replace(/['"]/g, '');
+        }
+        blob = await ao3Res.blob();
+        const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+        if (head[0] !== 0x50 || head[1] !== 0x4B) {
+          throw new Error('Could not download a valid EPUB file.');
+        }
+      }
+    } catch (err) {
+      return { ok: false, error: 'AO3 Download Failed: ' + err.message };
     }
-    blob = await ao3Res.blob();
-    const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-    if (head[0] !== 0x50 || head[1] !== 0x4B) {
-      throw new Error('Could not download a valid EPUB file.');
+
+    if (epubMissing) {
+      await new Promise(r => setTimeout(r, 500));
+      const converted = await fetchAndConvertHtml(msg.epubHref, sender);
+      if (!converted.ok) return converted;
+      blob = converted.blob;
+      filename = converted.filename;
+      epubUnavailable = true;
     }
-  } catch (err) {
-    return { ok: false, error: 'AO3 Download Failed: ' + err.message };
   }
 
   // --- PHASE 2: UPLOAD TO DEVICE ---
@@ -155,7 +210,20 @@ async function handleDeviceUpload(msg) {
       signal: AbortSignal.timeout(15000)
     });
 
-    if (!uploadRes.ok) throw new Error(`HTTP ${uploadRes.status}`);
+    if (!uploadRes.ok) {
+      const serverError = (await uploadRes.text().catch(() => '')).trim();
+      const targetPath = (msg.path || '/').replace(/\/+$/, '') || '/';
+      if (uploadRes.status === 400 && serverError === 'Failed to create file on SD card' && targetPath !== '/') {
+        const lastSlash = targetPath.lastIndexOf('/');
+        const parent = targetPath.slice(0, lastSlash) || '/';
+        const folderName = targetPath.slice(lastSlash + 1).toLowerCase();
+        const listing = await listFolders(parent);
+        if (listing.ok && !listing.folders.some(f => f.toLowerCase() === folderName)) {
+          return { ok: false, folderMissing: true, error: `Folder not found: ${targetPath}` };
+        }
+      }
+      throw new Error(serverError || `HTTP ${uploadRes.status}`);
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: 'Device Upload Failed: ' + err.message };

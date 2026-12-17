@@ -16,6 +16,7 @@
   },
   "background": {
     "scripts": [
+      "epub.js",
       "background.js"
     ]
   },
