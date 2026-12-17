@@ -60,14 +60,15 @@ async function init() {
 // ── Connection check — 
 async function checkConnection() {
   setConnectionState('checking');
+  let state = 'offline';
   try {
     const res = await fetch(`${DEVICE_URL}api/status`, {
       signal: AbortSignal.timeout(3000)
     });
-    setConnectionState(res.ok ? 'connected' : 'offline');
-  } catch {
-    setConnectionState('offline');
-  }
+    if (res.ok) state = 'connected';
+  } catch {}
+  setConnectionState(state);
+  browserAPI.runtime.sendMessage({ type: 'REFRESH_BADGE', state });
 }
 
 function setConnectionState(state) {

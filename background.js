@@ -7,6 +7,12 @@ browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     listFolders(msg.path).then(sendResponse);
     return true;
   }
+  if (msg.type === 'REFRESH_BADGE') {
+    browser.tabs.query({ active: true, lastFocusedWindow: true })
+      .then(tabs => {
+        if (tabs[0] && isAo3Url(tabs[0].url)) setBadge(msg.state, tabs[0].id);
+      });
+  }
 });
 
 // ── Badge helper (Text & Symbol based) ──
