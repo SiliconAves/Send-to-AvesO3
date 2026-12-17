@@ -629,6 +629,107 @@ function injectListingButtons() {
   document.querySelectorAll('li.work.blurb').forEach(injectListingButton);
 }
 
+// ── Connection status pill ──
+const PILL_HIDE_MS = 3000;
+const PILL_STATES = {
+  checking:  { label: 'Checking',        color: '#fb8c00' },
+  connected: { label: 'AvesO3 Connected',       color: '#4caf50' },
+  offline:   { label: 'AvesO3 Offline. Retry?', color: '#e53935' }
+};
+let pillEl, pillLabel, pillDot;
+let pillState = null, pillTimer = null, pillCheckId = 0, pillDismissed = false;
+
+function ensurePill() {
+  if (pillEl) return pillEl;
+  pillEl = document.createElement('div');
+  pillEl.id = 'aveso3-status';
+  pillEl.style.cssText = `
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index: 99999; display: none; align-items: center; gap: 8px;
+    padding: 8px 10px 8px 12px;
+    background: #fff; border: 1px solid #d4d4d4; border-radius: 999px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+    transition: transform 0.3s ease, opacity 0.3s ease;
+    font-family: Arial, Helvetica, sans-serif; font-size: 12px;
+    line-height: 1; white-space: nowrap;
+  `;
+
+  pillLabel = document.createElement('span');
+  pillLabel.style.fontWeight = 'bold';
+  pillLabel.addEventListener('click', () => {
+    if (pillState === 'offline') checkPill();
+  });
+
+  pillDot = document.createElement('span');
+  pillDot.style.cssText = 'width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;';
+
+  const x = document.createElement('button');
+  x.textContent = '✕';
+  x.title = 'Dismiss';
+  x.style.cssText = `
+    background: none; border: none; cursor: pointer; color: #888;
+    font-size: 12px; padding: 4px 6px; line-height: 1;
+  `;
+  x.addEventListener('click', () => {
+    pillDismissed = true;
+    pillEl.style.display = 'none';
+  });
+
+  pillEl.append(pillDot, pillLabel, x);
+  document.body.appendChild(pillEl);
+  return pillEl;
+}
+
+let pillHideTimer = null;
+function hidePill() {
+  if (!pillEl) return;
+  pillEl.style.transform = 'translateX(-50%) translateY(calc(100% + 32px))';
+  pillEl.style.opacity = '0';
+  pillHideTimer = setTimeout(() => { pillEl.style.display = 'none'; }, 300);
+}
+
+function showPill(state) {
+  clearTimeout(pillTimer);
+  if (state !== pillState) pillDismissed = false;
+  pillState = state;
+  if (pillDismissed) return;
+
+  const el = ensurePill();
+  const s = PILL_STATES[state];
+  pillLabel.textContent = s.label;
+  pillLabel.style.color = s.color;
+  pillLabel.style.cursor = state === 'offline' ? 'pointer' : 'default';
+  pillLabel.style.textDecoration = state === 'offline' ? 'underline' : 'none';
+  pillDot.style.background = s.color;
+  clearTimeout(pillHideTimer);
+  el.style.display = 'flex';
+  el.style.transform = 'translateX(-50%)';
+  el.style.opacity = '1';
+
+  if (state === 'connected') {
+    pillTimer = setTimeout(hidePill, PILL_HIDE_MS);
+  }
+}
+
+async function checkPill() {
+  const id = ++pillCheckId;
+  showPill('checking');
+  let ok = false;
+  try {
+    ok = (await browser.runtime.sendMessage({ type: 'CHECK_CONNECTION' }))?.ok;
+  } catch {}
+  if (id === pillCheckId) showPill(ok ? 'connected' : 'offline');
+}
+
+function initStatusPill() {
+  checkPill();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkPill();
+  });
+}
+
 // ── Run ──
 injectButton();
 injectListingButtons();
+initStatusPill();

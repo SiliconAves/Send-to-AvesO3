@@ -7,6 +7,10 @@ browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     listFolders(msg.path).then(sendResponse);
     return true;
   }
+  if (msg.type === 'CHECK_CONNECTION') {
+    pingDevice().then(ok => sendResponse({ ok }));
+    return true;
+  }
 });
 
 // ── Badge helper (Text & Symbol based) ──
@@ -30,24 +34,21 @@ function setBadge(state, tabId) {
 }
 
 // ── Check connection and update badge for a specific tab ──
-async function checkAndBadge(tabId) {
-  setBadge('checking', tabId);
-
+async function pingDevice() {
   try {
-    const cleanHost = 'crosspoint.local';
-    const res = await fetch(`http://${cleanHost}/api/status`, {
+    const res = await fetch('http://crosspoint.local/api/status', {
       signal: AbortSignal.timeout(3000)
     });
-
-    if (res.ok) {
-      setBadge('connected', tabId);
-    } else {
-      setBadge('offline', tabId);
-    }
+    return res.ok;
   } catch (err) {
     console.error('[AvesO3] Connection check failed:', err);
-    setBadge('offline', tabId);
+    return false;
   }
+}
+
+async function checkAndBadge(tabId) {
+  setBadge('checking', tabId);
+  setBadge((await pingDevice()) ? 'connected' : 'offline', tabId);
 }
 
 // ── Watch for AO3 tabs ──
