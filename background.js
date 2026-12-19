@@ -1,11 +1,19 @@
-browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+console.log('[AvesO3] background started', new Date().toISOString());
+
+// ── State (must be declared before any listener can fire) ──
+let epubUnavailable = false;
+let epubUnavailableAt = 0;
+const EPUB_RETRY_MS = 10 * 60 * 1000;   // re-probe every 10 minutes
+
+browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'SEND_TO_DEVICE') {
-    handleDeviceUpload(msg, sender).then(sendResponse);
-    return true;
+    return handleDeviceUpload(msg, sender).catch(err => {
+      console.error('[AvesO3] handler crashed:', err);
+      return { ok: false, error: 'Unexpected error: ' + err.message };
+    });
   }
   if (msg.type === 'LIST_FOLDERS') {
-    listFolders(msg.path).then(sendResponse);
-    return true;
+    return listFolders(msg.path);
   }
   if (msg.type === 'REFRESH_BADGE') {
     browser.tabs.query({ active: true, lastFocusedWindow: true })
@@ -119,8 +127,6 @@ async function listFolders(path) {
   }
 }
 
-let epubUnavailable = false;
-
 async function fetchAndConvertHtml(epubHref, sender) {
   let htmlText;
   try {
@@ -128,7 +134,10 @@ async function fetchAndConvertHtml(epubHref, sender) {
     url.pathname = url.pathname.replace(/\.epub$/i, '.html');
     url.searchParams.set('updated_at', Date.now());   // cache-buster
 
-    const htmlRes = await fetch(url.toString(), { cache: 'no-store' });
+    const htmlRes = await fetch(url.toString(), {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(30000)
+    });
     if (!htmlRes.ok) throw new Error(`HTTP ${htmlRes.status}`);
     htmlText = await htmlRes.text();
   } catch (err) {
@@ -156,6 +165,11 @@ async function fetchAndConvertHtml(epubHref, sender) {
 async function handleDeviceUpload(msg, sender) {
   let blob, filename = msg.filename;
 
+  // Let the "skip the probe" shortcut expire so native EPUBs are noticed again
+  if (epubUnavailable && Date.now() - epubUnavailableAt > EPUB_RETRY_MS) {
+    epubUnavailable = false;
+  }
+
   // --- PHASE 1: DOWNLOAD FROM AO3 ---
   if (epubUnavailable) {
     const converted = await fetchAndConvertHtml(msg.epubHref, sender);
@@ -163,39 +177,45 @@ async function handleDeviceUpload(msg, sender) {
     blob = converted.blob;
     filename = converted.filename;
   } else {
-    let epubMissing = false;
+    let useHtml = false;
     try {
       const url = new URL(msg.epubHref);
       url.searchParams.set('updated_at', Date.now());   // cache-buster
 
-      const ao3Res = await fetch(url.toString(), { cache: 'no-store' });
-      if (ao3Res.status === 404) {
-        epubMissing = true;
-      } else {
-        if (!ao3Res.ok) throw new Error(`HTTP ${ao3Res.status}`);
+      const ao3Res = await fetch(url.toString(), {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000)
+      });
 
+      if (!ao3Res.ok) {
+        useHtml = true;                       // 404, 403, 503, ... anything
+      } else {
         const disposition = ao3Res.headers.get('content-disposition');
-        if (disposition) {
-          const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
-          if (match) filename = match[1].replace(/['"]/g, '');
-        }
-        blob = await ao3Res.blob();
-        const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+        const candidate = await ao3Res.blob();
+        const head = new Uint8Array(await candidate.slice(0, 2).arrayBuffer());
         if (head[0] !== 0x50 || head[1] !== 0x4B) {
-          throw new Error('Could not download a valid EPUB file.');
+          useHtml = true;                     // 200 but not a zip (notice page)
+        } else {
+          blob = candidate;
+          if (disposition) {
+            const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
+            if (match) filename = match[1].replace(/['"]/g, '');
+          }
         }
       }
     } catch (err) {
-      return { ok: false, error: 'AO3 Download Failed: ' + err.message };
+      console.warn('[AvesO3] EPUB probe failed, falling back to HTML:', err);
+      useHtml = true;                         // network error / timeout
     }
 
-    if (epubMissing) {
+    if (useHtml) {
       await new Promise(r => setTimeout(r, 500));
       const converted = await fetchAndConvertHtml(msg.epubHref, sender);
       if (!converted.ok) return converted;
       blob = converted.blob;
       filename = converted.filename;
       epubUnavailable = true;
+      epubUnavailableAt = Date.now();
     }
   }
 
@@ -207,7 +227,7 @@ async function handleDeviceUpload(msg, sender) {
     const uploadRes = await fetch(`${msg.deviceUrl}upload?path=${encodeURIComponent(msg.path)}&overwrite=true`, {
       method: 'POST',
       body: formData,
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(30000)
     });
 
     if (!uploadRes.ok) {
